@@ -107,11 +107,7 @@ pub struct WhitelistEntry {
 
 #[derive(Debug, Deserialize)]
 pub struct GoogleAuthPayload {
-    pub email: Option<String>,
-    pub name: Option<String>,
-    pub avatar_url: Option<String>,
-    pub google_id: Option<String>,
-    pub credential: Option<String>, // ID token when using official Google Sign-In
+    pub credential: Option<String>, // ID token do Google Sign-In
 }
 
 #[derive(Debug, Deserialize)]

@@ -104,7 +104,8 @@ cargo run
 | :--- | :--- | :--- |
 | `PORT` | `8080` | Porta HTTP do servidor |
 | `DATA_DIR` | `./data` | Pasta onde o banco `wishlist.db` é salvo |
-| `GOOGLE_CLIENT_ID` | - | Client ID OAuth 2.0 do Google Cloud Console |
+| `GOOGLE_CLIENT_ID` | Client ID embutido no frontend | Client ID OAuth 2.0 aceito no login. Precisa ser o mesmo do frontend (`VITE_GOOGLE_CLIENT_ID` na build) |
+| `SESSION_SECRET` | gerado em `DATA_DIR/session_secret` | Chave que assina as sessões (mínimo 32 caracteres). Trocar a chave desconecta todos os usuários |
 | `GOOGLE_CLIENT_SECRET` | - | Client Secret OAuth 2.0 do Google Cloud Console |
-| `ADMIN_EMAIL` | - | E-mail do Super-Administrador padrão |
+| `ADMIN_EMAIL` | - | E-mail Google do Super-Administrador. Necessário para administrar uma instalação nova |
 | `RUST_LOG` | `info` | Nível de logs do Axum |
