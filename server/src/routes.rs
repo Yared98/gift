@@ -307,6 +307,14 @@ fn normalize_category(cat: &str) -> String {
     }
 }
 
+fn normalize_kind(kind: &str) -> &'static str {
+    if kind == "store" {
+        "store"
+    } else {
+        "item"
+    }
+}
+
 // User: Create Gift
 pub async fn create_user_gift(
     State(pool): State<DbPool>,
@@ -321,6 +329,7 @@ pub async fn create_user_gift(
     let id = db::create_user_gift(
         &conn,
         user.id,
+        normalize_kind(payload.kind.as_deref().unwrap_or_default()),
         &payload.title,
         &payload.url,
         &payload.image_url,
@@ -351,6 +360,7 @@ pub async fn update_user_gift(
         &conn,
         gift_id,
         user.id,
+        payload.kind.as_deref().map(normalize_kind),
         &payload.title,
         &payload.url,
         &payload.image_url,

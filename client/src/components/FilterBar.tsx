@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, SlidersHorizontal, X, Heart } from 'lucide-react';
+import { Search, SlidersHorizontal, X, Heart, Store } from 'lucide-react';
 
 export type PriceFilter = 'all' | 'under-50' | '50-150' | '150-300' | 'over-300';
 export type SortOption = 'recent' | 'price-asc' | 'price-desc' | 'priority';
@@ -14,6 +14,9 @@ interface FilterBarProps {
   onPriceChange: (val: PriceFilter) => void;
   onlyFavorites: boolean;
   onToggleFavorites: () => void;
+  hasStores: boolean;
+  onlyStores: boolean;
+  onToggleStores: () => void;
   sortOption: SortOption;
   onSortChange: (val: SortOption) => void;
   totalFiltered: number;
@@ -30,6 +33,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   onPriceChange,
   onlyFavorites,
   onToggleFavorites,
+  hasStores,
+  onlyStores,
+  onToggleStores,
   sortOption,
   onSortChange,
   totalFiltered,
@@ -40,6 +46,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     selectedCategory !== 'all' ||
     selectedPrice !== 'all' ||
     onlyFavorites ||
+    onlyStores ||
     sortOption !== 'recent';
 
   const priceOptions: { label: string; value: PriceFilter }[] = [
@@ -124,6 +131,22 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <Heart className={`w-3.5 h-3.5 ${onlyFavorites ? 'fill-white text-white' : 'fill-favorite text-favorite'}`} />
             <span>Favoritos</span>
           </button>
+
+          {/* Quick Filter: Lojas (only when the list has any) */}
+          {hasStores && (
+            <button
+              onClick={onToggleStores}
+              aria-pressed={onlyStores}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium shrink-0 whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                onlyStores
+                  ? 'bg-primary text-white shadow-sm ring-2 ring-primary/40'
+                  : 'bg-surface-low text-primary hover:bg-surface-container border border-primary/40'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>Lojas</span>
+            </button>
+          )}
 
           {categories.map((cat) => (
             <button

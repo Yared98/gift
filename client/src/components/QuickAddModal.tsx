@@ -9,7 +9,8 @@ import {
   LogIn,
   AlertCircle
 } from 'lucide-react';
-import type { User, ScrapeResponse } from '../types';
+import { GiftKindToggle } from './GiftKindToggle';
+import type { GiftKind, User, ScrapeResponse } from '../types';
 
 interface QuickAddModalProps {
   isOpen: boolean;
@@ -39,7 +40,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   availableCategories = [],
 }) => {
   const [productUrl, setProductUrl] = useState('');
+  const [kind, setKind] = useState<GiftKind>('item');
+  const isStore = kind === 'store';
   const [title, setTitle] = useState('');
+  const [scraped, setScraped] = useState({ title: '', siteName: '' });
   const [imageUrl, setImageUrl] = useState('');
   const [price, setPrice] = useState('');
   const [priority, setPriority] = useState<number>(2);
@@ -83,6 +87,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     if (rawSharedText.startsWith('{') && rawSharedText.endsWith('}')) {
       try {
         const parsed = JSON.parse(rawSharedText);
+        setKind(parsed.kind === 'store' ? 'store' : 'item');
+        setScraped({ title: '', siteName: '' });
         if (parsed.title) setTitle(parsed.title);
         if (parsed.productUrl) setProductUrl(parsed.productUrl);
         if (parsed.imageUrl) setImageUrl(parsed.imageUrl);
@@ -106,6 +112,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
     const extracted = extractUrlFromText(rawSharedText);
     setProductUrl(extracted);
+    setKind('item');
+    setScraped({ title: '', siteName: '' });
     setSavedSuccess(false);
     setError('');
 
@@ -113,6 +121,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       handleScrapeUrl(extracted);
     }
   }, [isOpen, rawSharedText]);
+
+  // Troca o nome preenchido automaticamente (produto <-> loja), sem mexer no que a pessoa digitou
+  const handleKindChange = (next: GiftKind) => {
+    setKind(next);
+    if (!scraped.siteName) return;
+    if (next === 'store' && title === scraped.title) setTitle(scraped.siteName);
+    if (next === 'item' && title === scraped.siteName) setTitle(scraped.title);
+  };
 
   const handleScrapeUrl = async (urlToScrape: string) => {
     setIsLoading(true);
@@ -131,6 +147,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
       const data: ScrapeResponse = await res.json();
       if (data.title) setTitle(data.title);
+      setScraped({ title: data.title, siteName: data.site_name });
       if (data.image_url) setImageUrl(data.image_url);
       if (data.price && data.price > 0) {
         setPrice(data.price.toFixed(2).replace('.', ','));
@@ -182,10 +199,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
+          kind,
           title: title.trim(),
           url: productUrl.trim(),
           image_url: imageUrl.trim(),
-          price: isNaN(parsedPrice) ? 0.0 : parsedPrice,
+          price: isStore || isNaN(parsedPrice) ? 0.0 : parsedPrice,
           priority,
           category: finalCategory,
           notes: notes.trim(),
@@ -262,7 +280,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 Adicionado com Sucesso!
               </h4>
               <p className="text-xs text-on-surface-variant">
-                O produto já está na sua lista pessoal.
+                {isStore ? 'A loja' : 'O produto'} já está na sua lista pessoal.
               </p>
             </div>
           ) : (
@@ -273,6 +291,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   <span>{error}</span>
                 </div>
               )}
+
+              <GiftKindToggle value={kind} onChange={handleKindChange} />
 
               {/* Product Preview Card */}
               <div className="flex gap-3 p-3 bg-surface-low border border-border rounded-xl">
@@ -291,20 +311,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 <div className="flex-1 min-w-0 flex flex-col justify-between">
                   <div>
                     <label className="block text-[10px] font-semibold text-on-surface-variant uppercase mb-0.5">
-                      Nome do Produto *
+                      {isStore ? 'Nome da Loja *' : 'Nome do Produto *'}
                     </label>
                     <input
                       type="text"
                       required
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Ex: Tênis Esportivo"
+                      placeholder={isStore ? 'Ex: Livraria da Vila' : 'Ex: Tênis Esportivo'}
                       className="w-full px-2 py-1 bg-surface border border-border rounded-lg text-xs font-medium text-on-surface focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-xs font-mono font-bold text-primary">
-                      {price ? `R$ ${price}` : 'Sem preço'}
+                      {isStore ? 'Qualquer item' : price ? `R$ ${price}` : 'Sem preço'}
                     </span>
                     {productUrl && (
                       <a
@@ -325,13 +345,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-semibold text-on-surface-variant uppercase mb-1">
-                    Preço (R$)
+                    {isStore ? 'Link da Loja' : 'Preço (R$)'}
                   </label>
                   <input
-                    type="text"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    placeholder="0,00"
+                    type={isStore ? 'url' : 'text'}
+                    value={isStore ? productUrl : price}
+                    onChange={(e) => (isStore ? setProductUrl : setPrice)(e.target.value)}
+                    placeholder={isStore ? 'https://...' : '0,00'}
                     className="w-full h-9 px-3 bg-surface-low border border-border rounded-lg text-xs text-on-surface focus:outline-none focus:border-primary"
                   />
                 </div>
@@ -416,7 +436,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   <div className="space-y-2">
                     <div className="p-3 rounded-xl bg-primary/5 border border-primary/20 text-xs text-on-surface-variant flex items-center gap-2">
                       <LogIn className="w-4 h-4 text-primary shrink-0" />
-                      <span>Conecte-se com sua conta Google para salvar este produto na sua lista.</span>
+                      <span>Conecte-se com sua conta Google para salvar este presente na sua lista.</span>
                     </div>
                     <button
                       type="button"
@@ -425,7 +445,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                           ? (allCategories.find((c) => c.toLowerCase() === customCategory.trim().toLowerCase()) || (customCategory.trim().charAt(0).toUpperCase() + customCategory.trim().slice(1)))
                           : category;
                         sessionStorage.setItem('pending_quick_add', JSON.stringify({
-                          title, productUrl, imageUrl, price, priority, category: effectiveCategory, notes
+                          kind, title, productUrl, imageUrl, price, priority, category: effectiveCategory, notes
                         }));
                         onOpenAuthModal();
                       }}

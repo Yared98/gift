@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub struct Gift {
     pub id: i64,
     pub user_id: i64,
+    pub kind: String, // "item" | "store"
     pub title: String,
     pub url: String,
     pub image_url: String,
@@ -18,6 +19,8 @@ pub struct Gift {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateGiftPayload {
+    #[serde(default)]
+    pub kind: Option<String>,
     pub title: String,
     #[serde(default)]
     pub url: String,
@@ -49,6 +52,9 @@ fn default_category() -> String {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateGiftPayload {
+    // When absent (e.g. an outdated cached client), the stored kind is kept
+    #[serde(default)]
+    pub kind: Option<String>,
     pub title: String,
     #[serde(default)]
     pub url: String,
@@ -156,6 +162,7 @@ pub struct ScrapeResponse {
     pub image_url: String,
     pub price: f64,
     pub description: String,
+    pub site_name: String,
 }
 
 #[derive(Debug, Serialize)]

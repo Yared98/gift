@@ -114,6 +114,10 @@ pub async fn scrape_product_url(target_url: &str) -> Result<ScrapeResponse, Stri
         description = desc;
     }
 
+    let site_name = get_meta_any(&document, "og:site_name")
+        .or_else(|| get_meta_any(&document, "application-name"))
+        .unwrap_or_default();
+
     // --- 4. PRICE FROM META TAGS ---
     let raw_price = get_meta_any(&document, "product:price:amount")
         .or_else(|| get_meta_any(&document, "og:price:amount"))
@@ -179,6 +183,7 @@ pub async fn scrape_product_url(target_url: &str) -> Result<ScrapeResponse, Stri
         image_url,
         price,
         description,
+        site_name,
     })
 }
 
