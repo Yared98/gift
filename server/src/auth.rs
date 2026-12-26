@@ -19,7 +19,7 @@ const SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 const MIN_SECRET_LEN: usize = 32;
 
 pub struct AuthConfig {
-    google_client_id: String,
+    google_client_ids: Vec<String>,
     tokeninfo_url: String,
     session_secret: Vec<u8>,
     http: reqwest::Client,
@@ -62,18 +62,12 @@ struct GoogleClaims {
 
 impl AuthConfig {
     pub fn from_env(data_dir: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let google_client_id = match non_empty_env("GOOGLE_CLIENT_ID") {
-            Some(id) => {
-                if id != DEFAULT_GOOGLE_CLIENT_ID {
-                    tracing::warn!(
-                        "GOOGLE_CLIENT_ID difere do Client ID padrão do frontend. \
-                         Compile o frontend com VITE_GOOGLE_CLIENT_ID igual, ou o login será recusado."
-                    );
-                }
-                id
-            }
-            None => DEFAULT_GOOGLE_CLIENT_ID.to_string(),
-        };
+        // O Client ID padrão é o que a imagem publicada usa no frontend; por isso continua
+        // aceito mesmo quando GOOGLE_CLIENT_ID aponta para outro app.
+        let mut google_client_ids = vec![DEFAULT_GOOGLE_CLIENT_ID.to_string()];
+        google_client_ids.extend(
+            non_empty_env("GOOGLE_CLIENT_ID").filter(|id| id != DEFAULT_GOOGLE_CLIENT_ID),
+        );
 
         let session_secret = match non_empty_env("SESSION_SECRET") {
             Some(secret) if secret.len() < MIN_SECRET_LEN => {
@@ -92,7 +86,7 @@ impl AuthConfig {
             .build()?;
 
         Ok(Self {
-            google_client_id,
+            google_client_ids,
             tokeninfo_url: GOOGLE_TOKENINFO_URL.to_string(),
             session_secret,
             http,
@@ -125,7 +119,7 @@ impl AuthConfig {
             GoogleAuthError::Invalid
         })?;
 
-        validate_claims(claims, &self.google_client_id, now_secs())
+        validate_claims(claims, &self.google_client_ids, now_secs())
     }
 
     pub fn issue_session(&self, user_id: i64) -> String {
@@ -165,10 +159,10 @@ impl AuthConfig {
 
 fn validate_claims(
     claims: GoogleClaims,
-    client_id: &str,
+    client_ids: &[String],
     now: u64,
 ) -> Result<GoogleIdentity, GoogleAuthError> {
-    if client_id.is_empty() || claims.aud != client_id {
+    if claims.aud.is_empty() || !client_ids.contains(&claims.aud) {
         tracing::warn!("Login recusado: token emitido para outro app (aud={:?})", claims.aud);
         return Err(GoogleAuthError::Invalid);
     }
@@ -249,7 +243,7 @@ fn load_or_create_secret(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Err
 impl AuthConfig {
     pub fn for_tests(client_id: &str, tokeninfo_url: &str, secret: &str) -> Self {
         Self {
-            google_client_id: client_id.to_string(),
+            google_client_ids: vec![client_id.to_string()],
             tokeninfo_url: tokeninfo_url.to_string(),
             session_secret: secret.as_bytes().to_vec(),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
@@ -267,6 +261,7 @@ mod tests {
     use serde_json::json;
 
     const CLIENT: &str = "app.apps.googleusercontent.com";
+    const OTHER_CLIENT: &str = "configurado.apps.googleusercontent.com";
 
     fn check(overrides: Value) -> Result<GoogleIdentity, GoogleAuthError> {
         let mut claims = json!({
@@ -276,7 +271,7 @@ mod tests {
         for (k, v) in overrides.as_object().unwrap() {
             claims[k] = v.clone();
         }
-        validate_claims(serde_json::from_value(claims).unwrap(), CLIENT, 1000)
+        validate_claims(serde_json::from_value(claims).unwrap(), &[OTHER_CLIENT.to_string(), CLIENT.to_string()], 1000)
     }
 
     #[test]
@@ -284,6 +279,7 @@ mod tests {
         let id = check(json!({})).unwrap();
         assert_eq!((id.email.as_str(), id.sub.as_str()), ("ana@gmail.com", "123"));
         assert!(check(json!({ "email_verified": true, "exp": 2000 })).is_ok());
+        assert!(check(json!({ "aud": OTHER_CLIENT })).is_ok());
     }
 
     #[test]
