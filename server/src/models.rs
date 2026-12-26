@@ -161,6 +161,7 @@ pub struct ScrapeResponse {
     pub price: f64,
     pub description: String,
     pub site_name: String,
+    pub logo_url: String, // empty when the page exposes no logo
 }
 
 #[derive(Debug, Serialize)]

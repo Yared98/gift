@@ -89,4 +89,5 @@ export interface ScrapeResponse {
   price: number;
   description: string;
   site_name: string;
+  logo_url: string;
 }

@@ -43,7 +43,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [kind, setKind] = useState<GiftKind>('item');
   const isStore = kind === 'store';
   const [title, setTitle] = useState('');
-  const [scraped, setScraped] = useState({ title: '', siteName: '' });
+  const [scraped, setScraped] = useState({ title: '', siteName: '', imageUrl: '', logoUrl: '' });
   const [imageUrl, setImageUrl] = useState('');
   const [price, setPrice] = useState('');
   const [priority, setPriority] = useState<number>(2);
@@ -88,7 +88,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       try {
         const parsed = JSON.parse(rawSharedText);
         setKind(parsed.kind === 'store' ? 'store' : 'item');
-        setScraped({ title: '', siteName: '' });
+        setScraped({ title: '', siteName: '', imageUrl: '', logoUrl: '' });
         if (parsed.title) setTitle(parsed.title);
         if (parsed.productUrl) setProductUrl(parsed.productUrl);
         if (parsed.imageUrl) setImageUrl(parsed.imageUrl);
@@ -108,7 +108,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         sessionStorage.removeItem('pending_quick_add');
         // Shared before signing in: the link data could not be fetched yet
         if (authToken && !parsed.title && !parsed.imageUrl && /^https?:\/\//.test(parsed.productUrl || '')) {
-          handleScrapeUrl(parsed.productUrl);
+          handleScrapeUrl(parsed.productUrl, parsed.kind === 'store' ? 'store' : 'item');
         }
         return;
       } catch (_) {}
@@ -117,28 +117,32 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     const extracted = extractUrlFromText(rawSharedText);
     setProductUrl(extracted);
     setKind('item');
-    setScraped({ title: '', siteName: '' });
+    setScraped({ title: '', siteName: '', imageUrl: '', logoUrl: '' });
     setSavedSuccess(false);
     setError('');
 
     if (extracted.startsWith('http://') || extracted.startsWith('https://')) {
       if (authToken) {
-        handleScrapeUrl(extracted);
+        handleScrapeUrl(extracted, 'item');
       } else {
         setError('Entre na sua conta para preencher os dados do produto automaticamente.');
       }
     }
   }, [isOpen, rawSharedText, authToken]);
 
-  // Troca o nome preenchido automaticamente (produto <-> loja), sem mexer no que a pessoa digitou
+  // Troca o nome e a imagem preenchidos automaticamente (produto <-> loja), sem mexer no que a pessoa digitou
   const handleKindChange = (next: GiftKind) => {
     setKind(next);
+    if (scraped.logoUrl) {
+      if (next === 'store' && imageUrl === scraped.imageUrl) setImageUrl(scraped.logoUrl);
+      if (next === 'item' && imageUrl === scraped.logoUrl) setImageUrl(scraped.imageUrl);
+    }
     if (!scraped.siteName) return;
     if (next === 'store' && title === scraped.title) setTitle(scraped.siteName);
     if (next === 'item' && title === scraped.siteName) setTitle(scraped.title);
   };
 
-  const handleScrapeUrl = async (urlToScrape: string) => {
+  const handleScrapeUrl = async (urlToScrape: string, scrapeKind: GiftKind) => {
     setIsLoading(true);
     setError('');
 
@@ -157,9 +161,17 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       }
 
       const data: ScrapeResponse = await res.json();
-      if (data.title) setTitle(data.title);
-      setScraped({ title: data.title, siteName: data.site_name });
-      if (data.image_url) setImageUrl(data.image_url);
+      const forStore = scrapeKind === 'store';
+      const scrapedTitle = forStore ? data.site_name || data.title : data.title;
+      const scrapedImage = forStore ? data.logo_url || data.image_url : data.image_url;
+      if (scrapedTitle) setTitle(scrapedTitle);
+      if (scrapedImage) setImageUrl(scrapedImage);
+      setScraped({
+        title: data.title,
+        siteName: data.site_name,
+        imageUrl: data.image_url,
+        logoUrl: data.logo_url,
+      });
       if (data.price && data.price > 0) {
         setPrice(data.price.toFixed(2).replace('.', ','));
       }
