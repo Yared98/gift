@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 mod models;
+mod net_guard;
 mod routes;
 mod scraper;
 #[cfg(test)]

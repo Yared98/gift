@@ -372,10 +372,20 @@ pub async fn update_user_interests(
     Ok(Json(json!({ "success": true })))
 }
 
-// Scrape Link (supports authenticated admin and unauthenticated PWA share previews)
+// Scrape Link (signed-in users only: it makes the server fetch a URL)
 pub async fn scrape_link(
+    State(pool): State<DbPool>,
+    State(auth): State<Arc<AuthConfig>>,
+    headers: HeaderMap,
     Json(payload): Json<ScrapePayload>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    authenticate_user_from_headers(&headers, &pool, &auth).map_err(|status| {
+        (
+            status,
+            Json(json!({ "error": "Entre na sua conta para buscar dados do link." })),
+        )
+    })?;
+
     match scrape_product_url(&payload.url).await {
         Ok(data) => Ok(Json(json!(data))),
         Err(e) => Err((
@@ -471,4 +481,43 @@ pub async fn admin_remove_whitelist(
     Ok(Json(json!({ "success": true })))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    async fn scrape_status(token: Option<&str>, pool: &DbPool, auth: &Arc<AuthConfig>) -> StatusCode {
+        let mut headers = HeaderMap::new();
+        if let Some(token) = token {
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        }
+        let payload = ScrapePayload {
+            url: "http://127.0.0.1/".to_string(),
+        };
+        scrape_link(State(pool.clone()), State(auth.clone()), headers, Json(payload))
+            .await
+            .unwrap_err()
+            .0
+    }
+
+    #[tokio::test]
+    async fn scrape_requires_signed_in_user() {
+        let pool = db::init_db(":memory:").unwrap();
+        let auth = Arc::new(AuthConfig::for_tests("app", "", "segredo-de-teste"));
+        let user = {
+            let conn = pool.lock().unwrap();
+            db::handle_google_login(&conn, "ana@example.com", "Ana", "", "g1", None).unwrap()
+        };
+
+        assert_eq!(scrape_status(None, &pool, &auth).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            scrape_status(Some("invalido"), &pool, &auth).await,
+            StatusCode::UNAUTHORIZED
+        );
+        // Signed in: gets past authentication and is refused for the address
+        let token = auth.issue_session(user.id);
+        assert_eq!(
+            scrape_status(Some(&token), &pool, &auth).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
