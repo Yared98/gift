@@ -189,13 +189,87 @@ async fn scrape_with_policy(target_url: &str, policy: IpPolicy) -> Result<Scrape
         }
     }
 
+    let logo_url = reqwest::Url::parse(target_url)
+        .ok()
+        .and_then(|base| find_logo(&document, &base))
+        .unwrap_or_default();
+
     Ok(ScrapeResponse {
         title,
         image_url,
         price,
         description,
         site_name,
+        logo_url,
     })
+}
+
+/// Finds the store logo: structured data first, then the logo shown on the page,
+/// then the site icon.
+fn find_logo(doc: &Html, base: &reqwest::Url) -> Option<String> {
+    let resolve = |raw: &str| -> Option<String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let url = base.join(raw).ok()?;
+        matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+    };
+    let select = |css: &str| {
+        let selector = Selector::parse(css).expect("static selector");
+        doc.select(&selector).collect::<Vec<_>>()
+    };
+
+    let from_json_ld = select("script[type='application/ld+json']")
+        .into_iter()
+        .filter_map(|el| serde_json::from_str(&el.text().collect::<String>()).ok())
+        .find_map(|json| json_ld_logo(&json).and_then(|logo| resolve(&logo)));
+
+    from_json_ld
+        .or_else(|| {
+            // First match in document order, which is normally the page header
+            select(
+                "img[class*='logo' i], img[id*='logo' i], img[alt*='logo' i], img[src*='logo' i], \
+                 [class*='logo' i] img, [id*='logo' i] img, \
+                 [class*='logo' i][style*='url('], [id*='logo' i][style*='url(']",
+            )
+            .into_iter()
+            .find_map(|el| {
+                let el = el.value();
+                // Lazy-loaded images keep the real address in data-src
+                ["data-src", "src"]
+                    .into_iter()
+                    .filter_map(|attr| el.attr(attr))
+                    .chain(el.attr("style").and_then(css_url))
+                    .find_map(resolve)
+            })
+        })
+        .or_else(|| {
+            ["link[rel~='apple-touch-icon' i]", "link[rel~='icon' i]"]
+                .into_iter()
+                .flat_map(select)
+                .find_map(|el| el.value().attr("href").and_then(resolve))
+        })
+}
+
+/// Extracts the address from an inline style such as `background-image:url('x')`.
+fn css_url(style: &str) -> Option<&str> {
+    let rest = &style[style.find("url(")? + 4..];
+    Some(rest[..rest.find(')')?].trim().trim_matches(['"', '\'']))
+}
+
+fn json_ld_logo(val: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match val {
+        Value::Array(items) => items.iter().find_map(json_ld_logo),
+        Value::Object(map) => map
+            .get("logo")
+            .and_then(|logo| logo.as_str().or_else(|| logo.get("url")?.as_str()))
+            .map(str::to_string)
+            .or_else(|| map.get("publisher").and_then(json_ld_logo))
+            .or_else(|| map.get("@graph").and_then(json_ld_logo)),
+        _ => None,
+    }
 }
 
 async fn fetch_html(
@@ -394,6 +468,39 @@ mod tests {
 </head>
 <body></body>
 </html>"#;
+
+    fn logo_of(html: &str) -> Option<String> {
+        let base = reqwest::Url::parse("https://loja.example.com/").unwrap();
+        find_logo(&Html::parse_document(html), &base)
+    }
+
+    #[test]
+    fn finds_store_logo() {
+        let icon = r#"<link rel="shortcut icon" href="/favicon.ico">"#;
+        let touch = r#"<link rel="apple-touch-icon" href="/touch.png">"#;
+        let json_ld = r#"<script type="application/ld+json">
+            {"@graph": [{"@type": "Organization", "logo": {"url": "/ld.png"}}]}</script>"#;
+        for (html, expected) in [
+            // Same markup as wBuy stores: the logo is a CSS background
+            (
+                format!(r#"{icon}<div class="logoheader"><a class="btLogonav" style="background-image:url(https://cdn.example.com/logo.jpeg);"></a></div>"#),
+                Some("https://cdn.example.com/logo.jpeg"),
+            ),
+            (
+                format!(r#"{icon}<a class="Logo"><img src="data:image/gif;base64,R0" data-src="/img/marca.png"></a>"#),
+                Some("https://loja.example.com/img/marca.png"),
+            ),
+            (
+                format!(r#"{icon}{json_ld}<img class="logo" src="/img.png">"#),
+                Some("https://loja.example.com/ld.png"),
+            ),
+            (format!("{icon}{touch}"), Some("https://loja.example.com/touch.png")),
+            (icon.to_string(), Some("https://loja.example.com/favicon.ico")),
+            (r#"<img src="/produto.jpg">"#.to_string(), None),
+        ] {
+            assert_eq!(logo_of(&html).as_deref(), expected, "{html}");
+        }
+    }
 
     #[tokio::test]
     async fn test_scrape_mercadolivre() {

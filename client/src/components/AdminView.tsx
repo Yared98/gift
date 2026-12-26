@@ -80,6 +80,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const [kind, setKind] = useState<GiftKind>('item');
   const isStore = kind === 'store';
+  const [scrapedImages, setScrapedImages] = useState({ image: '', logo: '' });
   const [title, setTitle] = useState('');
   const [productUrl, setProductUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -225,7 +226,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const data: ScrapeResponse = await res.json();
       const scrapedTitle = isStore ? data.site_name || data.title : data.title;
       if (scrapedTitle) setTitle(scrapedTitle);
-      if (data.image_url) setImageUrl(data.image_url);
+      const scrapedImage = isStore ? data.logo_url || data.image_url : data.image_url;
+      if (scrapedImage) setImageUrl(scrapedImage);
+      setScrapedImages({ image: data.image_url, logo: data.logo_url });
       if (data.price && data.price > 0) setPrice(data.price.toString());
       setProductUrl(urlInput.trim());
     } catch (err: unknown) {
@@ -235,6 +238,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     } finally {
       setIsScraping(false);
     }
+  };
+
+  // Troca a imagem preenchida automaticamente (produto <-> logo), sem mexer na que a pessoa escolheu
+  const handleKindChange = (next: GiftKind) => {
+    setKind(next);
+    if (!scrapedImages.logo) return;
+    if (next === 'store' && imageUrl === scrapedImages.image) setImageUrl(scrapedImages.logo);
+    if (next === 'item' && imageUrl === scrapedImages.logo) setImageUrl(scrapedImages.image);
   };
 
   // Save Gift
@@ -299,6 +310,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleEdit = (gift: Gift) => {
     setEditingId(gift.id);
     setKind(gift.kind);
+    setScrapedImages({ image: '', logo: '' });
     setTitle(gift.title);
     setProductUrl(gift.url);
     setImageUrl(gift.image_url);
@@ -337,6 +349,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const resetForm = () => {
     setEditingId(null);
     setKind('item');
+    setScrapedImages({ image: '', logo: '' });
     setUrlInput('');
     setTitle('');
     setProductUrl('');
@@ -643,7 +656,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div className="space-y-2">
-              <GiftKindToggle value={kind} onChange={setKind} />
+              <GiftKindToggle value={kind} onChange={handleKindChange} />
               {isStore && (
                 <p className="text-xs text-on-surface-variant">
                   Para quando qualquer coisa da loja serve. Use as observações para dar pistas, como tamanho ou estilo.
