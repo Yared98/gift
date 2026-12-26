@@ -114,7 +114,9 @@ pub struct GoogleAuthPayload {
 pub struct UpdateProfilePayload {
     pub name: Option<String>,
     pub slug: Option<String>,
-    pub share_token: Option<String>,
+    /// Quando `true`, o servidor gera um novo token e o link anterior deixa de funcionar.
+    #[serde(default)]
+    pub regenerate_share_token: bool,
     pub title: Option<String>,
     pub subtitle: Option<String>,
     pub theme: Option<String>,
