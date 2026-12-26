@@ -24,11 +24,13 @@ WORKDIR /app/server
 COPY server/Cargo.toml ./
 RUN mkdir -p src && echo "fn main() {}" > src/main.rs
 RUN cargo build --release || true
-RUN rm -rf src target/release/deps/server*
+RUN rm -rf src
 
 # Copia o código-fonte real e compila o executável estático
 COPY server/src ./src
-RUN cargo build --release
+# O COPY mantém a data original dos arquivos, anterior ao build vazio acima. Sem o
+# touch, o Cargo acha que nada mudou e publica o programa vazio.
+RUN touch src/main.rs && cargo build --release
 
 # ==========================================
 # Estágio 3: Imagem Final de Execução (Alpine Leve)

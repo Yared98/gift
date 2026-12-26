@@ -32,4 +32,9 @@ jobs:
           rsync -av --exclude='.env' --exclude='data' ./ /opt/gift/
           cd /opt/gift
           docker compose build
-          docker compose up -d
+          # --wait falha o deploy se o servidor não ficar saudável. Não imprimir os
+          # logs do app aqui: os logs do Actions são públicos.
+          docker compose up -d --wait --wait-timeout 120 || {
+            docker compose ps -a
+            exit 1
+          }
