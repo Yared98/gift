@@ -97,6 +97,7 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
         CREATE TABLE IF NOT EXISTS gifts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER DEFAULT 1,
+            kind TEXT NOT NULL DEFAULT 'item',
             title TEXT NOT NULL,
             url TEXT NOT NULL DEFAULT '',
             image_url TEXT NOT NULL DEFAULT '',
@@ -131,6 +132,17 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
         let _ = conn.execute("ALTER TABLE gifts ADD COLUMN user_id INTEGER DEFAULT 1", []);
     }
 
+    // Migration: add kind column to gifts ("item" = specific product, "store" = anything from a store)
+    let kind_exists: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('gifts') WHERE name = 'kind'",
+        [],
+        |r| r.get(0),
+    )?;
+
+    if !kind_exists {
+        conn.execute("ALTER TABLE gifts ADD COLUMN kind TEXT NOT NULL DEFAULT 'item'", [])?;
+    }
+
     // Migration: add theme column to users if table already existed without it
     let theme_exists = {
         let mut pragma_stmt = conn.prepare("PRAGMA table_info(users)")?;
@@ -159,8 +171,8 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
 
         conn.execute(
             "INSERT INTO users (id, google_id, email, name, avatar_url, slug, share_token, role, status, title, subtitle, theme, interests_json, created_at, updated_at) 
-             VALUES (1, 'mock-admin', 'admin@local', 'Mariana', '', 'mariana', 'amigos2026', 'SUPER_ADMIN', 'APPROVED', 'Minha Lista de Presentes', 'Ideias de presentes para quem quer me mimar nas ocasiões especiais.', 'salvia', ?1, ?2, ?2)",
-            params![default_interests_json, now],
+             VALUES (1, 'mock-admin', 'admin@local', 'Mariana', '', 'mariana', ?3, 'SUPER_ADMIN', 'APPROVED', 'Minha Lista de Presentes', 'Ideias de presentes para quem quer me mimar nas ocasiões especiais.', 'salvia', ?1, ?2, ?2)",
+            params![default_interests_json, now, generate_share_token()?],
         )?;
 
         // Ensure existing gifts point to user_id = 1
@@ -367,7 +379,7 @@ pub fn handle_google_login(
         counter += 1;
     }
 
-    let share_token = format!("{}-{}", slug, &now[..6].replace(['-', ':', 'T'], ""));
+    let share_token = generate_share_token()?;
     let default_interests_json = serde_json::to_string(&default_interests()).unwrap();
 
     conn.execute(
@@ -422,7 +434,11 @@ pub fn update_user_profile(conn: &Connection, user_id: i64, payload: &UpdateProf
     let name = payload.name.clone().unwrap_or(user.name);
     let title = payload.title.clone().unwrap_or(user.title);
     let subtitle = payload.subtitle.clone().unwrap_or(user.subtitle);
-    let share_token = payload.share_token.clone().unwrap_or(user.share_token);
+    let share_token = if payload.regenerate_share_token {
+        generate_share_token()?
+    } else {
+        user.share_token
+    };
     let theme = payload.theme.clone().unwrap_or(user.theme);
 
     let slug = if let Some(s) = &payload.slug {
@@ -456,7 +472,7 @@ pub fn update_user_profile(conn: &Connection, user_id: i64, payload: &UpdateProf
 // User Gifts CRUD
 pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
     let mut stmt = conn.prepare(
-        "SELECT id, user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at 
+        "SELECT id, user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at, kind 
          FROM gifts WHERE user_id = ?1 ORDER BY priority ASC, id DESC",
     )?;
     let rows = stmt.query_map(params![user_id], |row| {
@@ -473,6 +489,7 @@ pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
             notes: row.get(9)?,
             created_at: row.get(10)?,
             updated_at: row.get(11)?,
+            kind: row.get(12)?,
         })
     })?;
 
@@ -486,6 +503,7 @@ pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
 pub fn create_user_gift(
     conn: &Connection,
     user_id: i64,
+    kind: &str,
     title: &str,
     url: &str,
     image_url: &str,
@@ -497,9 +515,9 @@ pub fn create_user_gift(
 ) -> Result<i64> {
     let now = chrono_now();
     conn.execute(
-        "INSERT INTO gifts (user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at) 
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
-        params![user_id, title, url, image_url, price, currency, priority, category, notes, now],
+        "INSERT INTO gifts (user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at, kind) 
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
+        params![user_id, title, url, image_url, price, currency, priority, category, notes, now, kind],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -508,6 +526,7 @@ pub fn update_user_gift(
     conn: &Connection,
     gift_id: i64,
     user_id: i64,
+    kind: Option<&str>,
     title: &str,
     url: &str,
     image_url: &str,
@@ -519,9 +538,9 @@ pub fn update_user_gift(
 ) -> Result<()> {
     let now = chrono_now();
     conn.execute(
-        "UPDATE gifts SET title = ?1, url = ?2, image_url = ?3, price = ?4, currency = ?5, priority = ?6, category = ?7, notes = ?8, updated_at = ?9 
+        "UPDATE gifts SET title = ?1, url = ?2, image_url = ?3, price = ?4, currency = ?5, priority = ?6, category = ?7, notes = ?8, updated_at = ?9, kind = COALESCE(?12, kind) 
          WHERE id = ?10 AND user_id = ?11",
-        params![title, url, image_url, price, currency, priority, category, notes, now, gift_id, user_id],
+        params![title, url, image_url, price, currency, priority, category, notes, now, gift_id, user_id, kind],
     )?;
     Ok(())
 }
@@ -557,6 +576,14 @@ pub fn update_user_interests(conn: &Connection, user_id: i64, interests: &[Inter
     Ok(())
 }
 
+/// Token de compartilhamento com 128 bits do gerador aleatório do sistema operacional.
+fn generate_share_token() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    Ok(hex::encode(bytes))
+}
+
 fn sanitize_slug(input: &str) -> String {
     input
         .to_lowercase()
@@ -581,4 +608,141 @@ fn chrono_now() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("{}.{:03}Z", duration.as_secs(), duration.subsec_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn migrates_gifts_without_kind_as_items() {
+        let path = std::env::temp_dir().join(format!("wishlist-kind-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE gifts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER DEFAULT 1,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    image_url TEXT NOT NULL DEFAULT '',
+                    price REAL NOT NULL DEFAULT 0.0,
+                    currency TEXT NOT NULL DEFAULT 'BRL',
+                    priority INTEGER NOT NULL DEFAULT 2,
+                    category TEXT NOT NULL DEFAULT 'Geral',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO gifts (title, price, created_at, updated_at) VALUES ('Livro', 59.9, '1', '1');",
+            )
+            .unwrap();
+        }
+
+        // Runs twice: the migration must also be safe on an already migrated database
+        for _ in 0..2 {
+            let pool = init_db(path.to_str().unwrap()).unwrap();
+            let gifts = list_user_gifts(&pool.lock().unwrap(), 1).unwrap();
+            assert_eq!(gifts.len(), 1);
+            assert_eq!(gifts[0].title, "Livro");
+            assert_eq!(gifts[0].price, 59.9);
+            assert_eq!(gifts[0].kind, "item");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn update_without_kind_keeps_store() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let id = create_user_gift(&conn, 1, "store", "Livraria", "", "", 0.0, "BRL", 2, "Livros", "").unwrap();
+
+        update_user_gift(&conn, id, 1, None, "Livraria X", "", "", 0.0, "BRL", 2, "Livros", "").unwrap();
+        let gift = list_user_gifts(&conn, 1).unwrap().remove(0);
+        assert_eq!((gift.title.as_str(), gift.kind.as_str()), ("Livraria X", "store"));
+
+        update_user_gift(&conn, id, 1, Some("item"), "Livro", "", "", 10.0, "BRL", 2, "Livros", "").unwrap();
+        assert_eq!(list_user_gifts(&conn, 1).unwrap()[0].kind, "item");
+    }
+
+    fn login(conn: &Connection, email: &str) -> User {
+        handle_google_login(conn, email, "Ana", "", "g", None).unwrap()
+    }
+
+    fn profile(json: &str) -> UpdateProfilePayload {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn assert_random_token(token: &str) {
+        assert_eq!(token.len(), 32, "token inesperado: {token}");
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()), "token inesperado: {token}");
+    }
+
+    #[test]
+    fn generated_tokens_are_random_and_unique() {
+        let tokens: HashSet<String> = (0..1000).map(|_| generate_share_token().unwrap()).collect();
+        assert_eq!(tokens.len(), 1000);
+        tokens.iter().for_each(|t| assert_random_token(t));
+    }
+
+    #[test]
+    fn initial_admin_token_is_random_per_install() {
+        let token = || {
+            let pool = init_db(":memory:").unwrap();
+            let conn = pool.lock().unwrap();
+            get_default_user(&conn).unwrap().unwrap().share_token
+        };
+        let (a, b) = (token(), token());
+        assert_random_token(&a);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn new_user_token_does_not_derive_from_slug() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let user = login(&conn, "ana@example.com");
+        assert_eq!(user.slug, "ana");
+        assert_random_token(&user.share_token);
+    }
+
+    #[test]
+    fn existing_tokens_survive_restart_login_and_profile_edits() {
+        let path = std::env::temp_dir().join(format!("gift-test-{}.db", generate_share_token().unwrap()));
+        let path = path.to_str().unwrap();
+        let id = {
+            let pool = init_db(path).unwrap();
+            let conn = pool.lock().unwrap();
+            let id = login(&conn, "ana@example.com").id;
+            conn.execute("UPDATE users SET share_token = 'ana-179000' WHERE id = ?1", params![id]).unwrap();
+            id
+        };
+
+        let pool = init_db(path).unwrap();
+        let conn = pool.lock().unwrap();
+        assert_eq!(login(&conn, "ana@example.com").share_token, "ana-179000");
+
+        // Clientes antigos ainda enviam `share_token`; o valor é ignorado.
+        let user = update_user_profile(&conn, id, &profile(r#"{"title":"Nova","share_token":"123"}"#)).unwrap();
+        assert_eq!(user.title, "Nova");
+        assert_eq!(user.share_token, "ana-179000");
+        drop(conn);
+        drop(pool);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn regenerating_replaces_the_token_of_that_user_only() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let ana = login(&conn, "ana@example.com");
+        let bia = login(&conn, "bia@example.com");
+
+        let updated = update_user_profile(&conn, ana.id, &profile(r#"{"regenerate_share_token":true}"#)).unwrap();
+        assert_random_token(&updated.share_token);
+        assert_ne!(updated.share_token, ana.share_token);
+        assert_eq!(find_user_by_id(&conn, bia.id).unwrap().unwrap().share_token, bia.share_token);
+    }
 }

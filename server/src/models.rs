@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub struct Gift {
     pub id: i64,
     pub user_id: i64,
+    pub kind: String, // "item" | "store"
     pub title: String,
     pub url: String,
     pub image_url: String,
@@ -18,6 +19,8 @@ pub struct Gift {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateGiftPayload {
+    #[serde(default)]
+    pub kind: Option<String>,
     pub title: String,
     #[serde(default)]
     pub url: String,
@@ -49,6 +52,9 @@ fn default_category() -> String {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateGiftPayload {
+    // When absent (e.g. an outdated cached client), the stored kind is kept
+    #[serde(default)]
+    pub kind: Option<String>,
     pub title: String,
     #[serde(default)]
     pub url: String,
@@ -101,18 +107,16 @@ pub struct WhitelistEntry {
 
 #[derive(Debug, Deserialize)]
 pub struct GoogleAuthPayload {
-    pub email: Option<String>,
-    pub name: Option<String>,
-    pub avatar_url: Option<String>,
-    pub google_id: Option<String>,
-    pub credential: Option<String>, // ID token when using official Google Sign-In
+    pub credential: Option<String>, // ID token do Google Sign-In
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateProfilePayload {
     pub name: Option<String>,
     pub slug: Option<String>,
-    pub share_token: Option<String>,
+    /// Quando `true`, o servidor gera um novo token e o link anterior deixa de funcionar.
+    #[serde(default)]
+    pub regenerate_share_token: bool,
     pub title: Option<String>,
     pub subtitle: Option<String>,
     pub theme: Option<String>,
@@ -156,6 +160,7 @@ pub struct ScrapeResponse {
     pub image_url: String,
     pub price: f64,
     pub description: String,
+    pub site_name: String,
 }
 
 #[derive(Debug, Serialize)]

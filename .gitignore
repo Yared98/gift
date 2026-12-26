@@ -8,6 +8,7 @@ client_secret*.json
 data/*.db
 data/*.db-shm
 data/*.db-wal
+session_secret
 !data/.gitkeep
 
 # Rust build target

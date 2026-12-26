@@ -21,6 +21,8 @@ Projetado especificamente para rodar com **consumo mínimo de recursos no Homela
   - Cabeçalhos HTTP e meta tags `noindex, nofollow, noarchive, nosnippet` em todas as páginas e `robots.txt` bloqueando rastreadores.
 - **✨ Link Mágico (Auto-Scraper):**
   - Cole qualquer URL de e-commerce e o backend extrai automaticamente o título, a foto e o preço via OpenGraph/metadados.
+- **🏬 Itens ou Lojas:**
+  - Cadastre um produto específico ou uma loja inteira, para quando qualquer coisa dela serve de presente.
 - **🏷️ Filtros Ricos e Intuitivos:**
   - Categorias dinâmicas, faixa de preço, nível de desejo (estrelas) e busca instantânea.
 - **🔐 Autenticação Google OAuth & Multi-Usuário:**
@@ -102,7 +104,8 @@ cargo run
 | :--- | :--- | :--- |
 | `PORT` | `8080` | Porta HTTP do servidor |
 | `DATA_DIR` | `./data` | Pasta onde o banco `wishlist.db` é salvo |
-| `GOOGLE_CLIENT_ID` | - | Client ID OAuth 2.0 do Google Cloud Console |
+| `GOOGLE_CLIENT_ID` | - | Client ID OAuth 2.0 aceito no login, além do Client ID padrão do frontend. Necessário se a build usar outro `VITE_GOOGLE_CLIENT_ID` |
+| `SESSION_SECRET` | gerado em `DATA_DIR/session_secret` | Chave que assina as sessões (mínimo 32 caracteres). Trocar a chave desconecta todos os usuários |
 | `GOOGLE_CLIENT_SECRET` | - | Client Secret OAuth 2.0 do Google Cloud Console |
-| `ADMIN_EMAIL` | - | E-mail do Super-Administrador padrão |
+| `ADMIN_EMAIL` | - | E-mail Google do Super-Administrador. Necessário para administrar uma instalação nova |
 | `RUST_LOG` | `info` | Nível de logs do Axum |

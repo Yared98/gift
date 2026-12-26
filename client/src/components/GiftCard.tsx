@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ExternalLink, Tag, Sparkles, Gift as GiftIcon, Heart } from 'lucide-react';
+import { ExternalLink, Tag, Sparkles, Gift as GiftIcon, Heart, Store } from 'lucide-react';
 import type { Gift } from '../types';
 
 interface GiftCardProps {
@@ -8,6 +8,8 @@ interface GiftCardProps {
 
 export const GiftCard: React.FC<GiftCardProps> = ({ gift }) => {
   const [imgError, setImgError] = useState(false);
+  const isStore = gift.kind === 'store';
+  const FallbackIcon = isStore ? Store : GiftIcon;
 
   const formatPrice = (value: number) => {
     if (!value || value <= 0) return 'Sob consulta';
@@ -31,8 +33,8 @@ export const GiftCard: React.FC<GiftCardProps> = ({ gift }) => {
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center text-on-surface-variant/40 p-4">
-            <GiftIcon className="w-12 h-12 mb-2 stroke-[1.5]" />
-            <span className="text-xs font-serif italic">Ideia de presente</span>
+            <FallbackIcon className="w-12 h-12 mb-2 stroke-[1.5]" />
+            <span className="text-xs font-serif italic">{isStore ? 'Loja' : 'Ideia de presente'}</span>
           </div>
         )}
 
@@ -54,12 +56,20 @@ export const GiftCard: React.FC<GiftCardProps> = ({ gift }) => {
       <div className="flex-1 p-5 flex flex-col justify-between space-y-4">
         <div className="space-y-2.5">
           {/* Category Pill in Card Body for Guaranteed Contrast */}
-          {gift.category && (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold uppercase tracking-wider bg-surface-low border border-border text-primary">
-                <Tag className="w-3 h-3" />
-                {gift.category}
-              </span>
+          {(gift.category || isStore) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isStore && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold uppercase tracking-wider bg-primary text-white">
+                  <Store className="w-3 h-3" />
+                  Loja
+                </span>
+              )}
+              {gift.category && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold uppercase tracking-wider bg-surface-low border border-border text-primary">
+                  <Tag className="w-3 h-3" />
+                  {gift.category}
+                </span>
+              )}
             </div>
           )}
 
@@ -68,15 +78,21 @@ export const GiftCard: React.FC<GiftCardProps> = ({ gift }) => {
             {gift.title}
           </h3>
 
-          {/* Price */}
-          <div className="flex items-baseline gap-1.5 pt-0.5">
-            <span className="font-serif text-2xl font-semibold text-primary">
-              {formatPrice(gift.price)}
-            </span>
-            {gift.price > 0 && (
-              <span className="text-xs text-on-surface-variant font-medium">estimado</span>
-            )}
-          </div>
+          {/* Price (a store has no price of its own) */}
+          {isStore ? (
+            <p className="text-sm text-on-surface-variant pt-0.5">
+              Qualquer item desta loja, no valor que preferir.
+            </p>
+          ) : (
+            <div className="flex items-baseline gap-1.5 pt-0.5">
+              <span className="font-serif text-2xl font-semibold text-primary">
+                {formatPrice(gift.price)}
+              </span>
+              {gift.price > 0 && (
+                <span className="text-xs text-on-surface-variant font-medium">estimado</span>
+              )}
+            </div>
+          )}
 
           {/* Custom Notes (Size, Color, etc.) with High-Contrast Box */}
           {gift.notes && (
@@ -101,12 +117,12 @@ export const GiftCard: React.FC<GiftCardProps> = ({ gift }) => {
               rel="noopener noreferrer"
               className="w-full inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-hover text-white py-2.5 px-4 rounded-xl text-sm font-medium transition-all active:scale-[0.98] shadow-sm"
             >
-              <span>Ver na Loja</span>
+              <span>{isStore ? 'Visitar Loja' : 'Ver na Loja'}</span>
               <ExternalLink className="w-4 h-4" />
             </a>
           ) : (
             <div className="w-full text-center py-2 text-xs text-on-surface-variant italic">
-              Item sem link externo especificado
+              {isStore ? 'Loja sem link especificado' : 'Item sem link externo especificado'}
             </div>
           )}
         </div>

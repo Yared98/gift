@@ -83,6 +83,7 @@ export function AppContent() {
   const [category, setCategory] = useState('all');
   const [priceFilter, setPriceFilter] = useState<PriceFilter>('all');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [onlyStores, setOnlyStores] = useState(false);
   const [sortOption, setSortOption] = useState<SortOption>('recent');
 
   // Verify current user auth
@@ -224,12 +225,15 @@ export function AppContent() {
         }
 
         if (category !== 'all' && gift.category.trim().toLowerCase() !== category.trim().toLowerCase()) return false;
-        if (priceFilter === 'under-50' && gift.price > 50) return false;
-        if (priceFilter === '50-150' && (gift.price < 50 || gift.price > 150)) return false;
-        if (priceFilter === '150-300' && (gift.price < 150 || gift.price > 300)) return false;
-        if (priceFilter === 'over-300' && gift.price < 300) return false;
+        // Lojas não têm preço próprio, então cabem em qualquer faixa
+        const priceRange = gift.kind === 'store' ? 'all' : priceFilter;
+        if (priceRange === 'under-50' && gift.price > 50) return false;
+        if (priceRange === '50-150' && (gift.price < 50 || gift.price > 150)) return false;
+        if (priceRange === '150-300' && (gift.price < 150 || gift.price > 300)) return false;
+        if (priceRange === 'over-300' && gift.price < 300) return false;
 
         if (onlyFavorites && gift.priority !== 1) return false;
+        if (onlyStores && gift.kind !== 'store') return false;
 
         return true;
       })
@@ -244,13 +248,14 @@ export function AppContent() {
         }
         return (b.id || 0) - (a.id || 0);
       });
-  }, [gifts, search, category, priceFilter, onlyFavorites, sortOption]);
+  }, [gifts, search, category, priceFilter, onlyFavorites, onlyStores, sortOption]);
 
   const handleResetFilters = () => {
     setSearch('');
     setCategory('all');
     setPriceFilter('all');
     setOnlyFavorites(false);
+    setOnlyStores(false);
     setSortOption('recent');
   };
 
@@ -452,6 +457,9 @@ export function AppContent() {
               onPriceChange={setPriceFilter}
               onlyFavorites={onlyFavorites}
               onToggleFavorites={() => setOnlyFavorites(!onlyFavorites)}
+              hasStores={gifts.some((g) => g.kind === 'store')}
+              onlyStores={onlyStores}
+              onToggleStores={() => setOnlyStores(!onlyStores)}
               sortOption={sortOption}
               onSortChange={setSortOption}
               totalFiltered={filteredGifts.length}
