@@ -159,8 +159,8 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
 
         conn.execute(
             "INSERT INTO users (id, google_id, email, name, avatar_url, slug, share_token, role, status, title, subtitle, theme, interests_json, created_at, updated_at) 
-             VALUES (1, 'mock-admin', 'admin@local', 'Mariana', '', 'mariana', 'amigos2026', 'SUPER_ADMIN', 'APPROVED', 'Minha Lista de Presentes', 'Ideias de presentes para quem quer me mimar nas ocasiões especiais.', 'salvia', ?1, ?2, ?2)",
-            params![default_interests_json, now],
+             VALUES (1, 'mock-admin', 'admin@local', 'Mariana', '', 'mariana', ?3, 'SUPER_ADMIN', 'APPROVED', 'Minha Lista de Presentes', 'Ideias de presentes para quem quer me mimar nas ocasiões especiais.', 'salvia', ?1, ?2, ?2)",
+            params![default_interests_json, now, generate_share_token()?],
         )?;
 
         // Ensure existing gifts point to user_id = 1
@@ -367,7 +367,7 @@ pub fn handle_google_login(
         counter += 1;
     }
 
-    let share_token = format!("{}-{}", slug, &now[..6].replace(['-', ':', 'T'], ""));
+    let share_token = generate_share_token()?;
     let default_interests_json = serde_json::to_string(&default_interests()).unwrap();
 
     conn.execute(
@@ -422,7 +422,11 @@ pub fn update_user_profile(conn: &Connection, user_id: i64, payload: &UpdateProf
     let name = payload.name.clone().unwrap_or(user.name);
     let title = payload.title.clone().unwrap_or(user.title);
     let subtitle = payload.subtitle.clone().unwrap_or(user.subtitle);
-    let share_token = payload.share_token.clone().unwrap_or(user.share_token);
+    let share_token = if payload.regenerate_share_token {
+        generate_share_token()?
+    } else {
+        user.share_token
+    };
     let theme = payload.theme.clone().unwrap_or(user.theme);
 
     let slug = if let Some(s) = &payload.slug {
@@ -557,6 +561,14 @@ pub fn update_user_interests(conn: &Connection, user_id: i64, interests: &[Inter
     Ok(())
 }
 
+/// Token de compartilhamento com 128 bits do gerador aleatório do sistema operacional.
+fn generate_share_token() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    Ok(hex::encode(bytes))
+}
+
 fn sanitize_slug(input: &str) -> String {
     input
         .to_lowercase()
@@ -581,4 +593,89 @@ fn chrono_now() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("{}.{:03}Z", duration.as_secs(), duration.subsec_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn login(conn: &Connection, email: &str) -> User {
+        handle_google_login(conn, email, "Ana", "", "g", None).unwrap()
+    }
+
+    fn profile(json: &str) -> UpdateProfilePayload {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn assert_random_token(token: &str) {
+        assert_eq!(token.len(), 32, "token inesperado: {token}");
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()), "token inesperado: {token}");
+    }
+
+    #[test]
+    fn generated_tokens_are_random_and_unique() {
+        let tokens: HashSet<String> = (0..1000).map(|_| generate_share_token().unwrap()).collect();
+        assert_eq!(tokens.len(), 1000);
+        tokens.iter().for_each(|t| assert_random_token(t));
+    }
+
+    #[test]
+    fn initial_admin_token_is_random_per_install() {
+        let token = || {
+            let pool = init_db(":memory:").unwrap();
+            let conn = pool.lock().unwrap();
+            get_default_user(&conn).unwrap().unwrap().share_token
+        };
+        let (a, b) = (token(), token());
+        assert_random_token(&a);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn new_user_token_does_not_derive_from_slug() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let user = login(&conn, "ana@example.com");
+        assert_eq!(user.slug, "ana");
+        assert_random_token(&user.share_token);
+    }
+
+    #[test]
+    fn existing_tokens_survive_restart_login_and_profile_edits() {
+        let path = std::env::temp_dir().join(format!("gift-test-{}.db", generate_share_token().unwrap()));
+        let path = path.to_str().unwrap();
+        let id = {
+            let pool = init_db(path).unwrap();
+            let conn = pool.lock().unwrap();
+            let id = login(&conn, "ana@example.com").id;
+            conn.execute("UPDATE users SET share_token = 'ana-179000' WHERE id = ?1", params![id]).unwrap();
+            id
+        };
+
+        let pool = init_db(path).unwrap();
+        let conn = pool.lock().unwrap();
+        assert_eq!(login(&conn, "ana@example.com").share_token, "ana-179000");
+
+        // Clientes antigos ainda enviam `share_token`; o valor é ignorado.
+        let user = update_user_profile(&conn, id, &profile(r#"{"title":"Nova","share_token":"123"}"#)).unwrap();
+        assert_eq!(user.title, "Nova");
+        assert_eq!(user.share_token, "ana-179000");
+        drop(conn);
+        drop(pool);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn regenerating_replaces_the_token_of_that_user_only() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let ana = login(&conn, "ana@example.com");
+        let bia = login(&conn, "bia@example.com");
+
+        let updated = update_user_profile(&conn, ana.id, &profile(r#"{"regenerate_share_token":true}"#)).unwrap();
+        assert_random_token(&updated.share_token);
+        assert_ne!(updated.share_token, ana.share_token);
+        assert_eq!(find_user_by_id(&conn, bia.id).unwrap().unwrap().share_token, bia.share_token);
+    }
 }

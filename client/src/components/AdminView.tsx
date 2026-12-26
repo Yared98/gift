@@ -98,7 +98,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const isDark = currentThemeMode === 'dark';
   const [nameInput, setNameInput] = useState(user.name);
   const [slugInput, setSlugInput] = useState(user.slug);
-  const [shareTokenInput, setShareTokenInput] = useState(user.share_token);
+  const [regenerateToken, setRegenerateToken] = useState(false);
+  const hasRandomToken = /^[0-9a-f]{32}$/.test(user.share_token);
   const [listTitleInput, setListTitleInput] = useState(user.title);
   const [listSubtitleInput, setListSubtitleInput] = useState(user.subtitle);
   const [themeInput, setThemeInput] = useState<string>(user.theme || 'salvia');
@@ -130,7 +131,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   useEffect(() => {
     setNameInput(user.name);
     setSlugInput(user.slug);
-    setShareTokenInput(user.share_token);
+    setRegenerateToken(false);
     setListTitleInput(user.title);
     setListSubtitleInput(user.subtitle);
     setThemeInput(user.theme || 'salvia');
@@ -460,7 +461,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         body: JSON.stringify({
           name: nameInput.trim(),
           slug: slugInput.trim(),
-          share_token: shareTokenInput.trim(),
+          regenerate_share_token: regenerateToken,
           title: listTitleInput.trim(),
           subtitle: listSubtitleInput.trim(),
           theme: themeInput,
@@ -1631,28 +1632,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
+              <label htmlFor="share-token" className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
                 Token de Acesso dos Convidados
               </label>
               <div className="flex gap-2">
                 <input
+                  id="share-token"
                   type="text"
-                  required
-                  value={shareTokenInput}
-                  onChange={(e) => setShareTokenInput(e.target.value)}
+                  readOnly
+                  value={user.share_token}
                   className="w-full h-10 px-3 bg-surface-low border border-border rounded-xl text-sm font-mono text-on-surface focus:outline-none focus:border-primary"
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    const rand = Math.random().toString(36).substring(2, 10);
-                    setShareTokenInput(rand);
-                  }}
-                  className="px-3 bg-surface-low border border-border rounded-xl text-xs hover:bg-surface-container"
+                  onClick={() => setRegenerateToken((prev) => !prev)}
+                  className="px-3 bg-surface-low border border-border rounded-xl text-xs whitespace-nowrap hover:bg-surface-container"
                 >
-                  Gerar
+                  {regenerateToken ? 'Cancelar' : 'Gerar novo'}
                 </button>
               </div>
+              {regenerateToken ? (
+                <p role="status" className="mt-1.5 text-xs text-on-surface">
+                  Ao salvar, um novo link será criado e o atual deixará de funcionar para quem já o recebeu.
+                </p>
+              ) : (
+                !hasRandomToken && (
+                  <p className="mt-1.5 text-xs text-on-surface-variant">
+                    Seu link usa um token antigo, mais fácil de adivinhar. Ele continua funcionando. Se preferir, gere um novo e reenvie o link aos convidados.
+                  </p>
+                )
+              )}
             </div>
 
             {/* Current Full Shareable URL Preview */}
@@ -1661,7 +1670,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Seu Link Completo para Enviar aos Amigos:
               </span>
               <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-surface border border-border font-mono text-xs text-on-surface break-all">
-                <span>{`${window.location.origin}/u/${slugInput}?token=${shareTokenInput}`}</span>
+                <span>{`${window.location.origin}/u/${slugInput}?token=${user.share_token}`}</span>
                 <button
                   type="button"
                   onClick={copyShareUrl}
