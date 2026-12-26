@@ -100,6 +100,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         }
         if (parsed.notes) setNotes(parsed.notes);
         sessionStorage.removeItem('pending_quick_add');
+        // Shared before signing in: the link data could not be fetched yet
+        if (authToken && !parsed.title && !parsed.imageUrl && /^https?:\/\//.test(parsed.productUrl || '')) {
+          handleScrapeUrl(parsed.productUrl);
+        }
         return;
       } catch (_) {}
     }
@@ -110,9 +114,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     setError('');
 
     if (extracted.startsWith('http://') || extracted.startsWith('https://')) {
-      handleScrapeUrl(extracted);
+      if (authToken) {
+        handleScrapeUrl(extracted);
+      } else {
+        setError('Entre na sua conta para preencher os dados do produto automaticamente.');
+      }
     }
-  }, [isOpen, rawSharedText]);
+  }, [isOpen, rawSharedText, authToken]);
 
   const handleScrapeUrl = async (urlToScrape: string) => {
     setIsLoading(true);
@@ -121,7 +129,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     try {
       const res = await fetch('/api/scrape', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ url: urlToScrape }),
       });
 

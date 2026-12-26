@@ -1,4 +1,5 @@
 use crate::models::ScrapeResponse;
+use crate::net_guard::{self, IpPolicy};
 use scraper::{Html, Selector};
 use std::time::Duration;
 
@@ -17,12 +18,22 @@ fn is_challenge_page(html: &str) -> bool {
 }
 
 pub async fn scrape_product_url(target_url: &str) -> Result<ScrapeResponse, String> {
+    scrape_with_policy(target_url, net_guard::is_public_ip).await
+}
+
+async fn scrape_with_policy(target_url: &str, policy: IpPolicy) -> Result<ScrapeResponse, String> {
+    // Refuse forbidden addresses up front, before any request is attempted
+    let parsed_url =
+        reqwest::Url::parse(target_url.trim()).map_err(|_| "Link inválido.".to_string())?;
+    net_guard::check_url(&parsed_url, policy)?;
+    let target_url = parsed_url.as_str();
+
     // 1. First attempt: Use WhatsApp crawler UA (bypasses CloudFront, wBuy, e-commerces)
-    let mut html_content = fetch_html(target_url, WHATSAPP_UA).await.unwrap_or_default();
+    let mut html_content = fetch_html(target_url, WHATSAPP_UA, policy).await.unwrap_or_default();
 
     // 2. If WhatsApp failed or got challenge, try Facebook externalhit (Mercado Livre, Amazon)
     if is_challenge_page(&html_content) {
-        if let Ok(social_html) = fetch_html(target_url, SOCIAL_UA).await {
+        if let Ok(social_html) = fetch_html(target_url, SOCIAL_UA, policy).await {
             if !is_challenge_page(&social_html) {
                 html_content = social_html;
             }
@@ -31,7 +42,7 @@ pub async fn scrape_product_url(target_url: &str) -> Result<ScrapeResponse, Stri
 
     // 3. If still empty or challenged, fallback to full Desktop Chrome UA
     if is_challenge_page(&html_content) {
-        if let Ok(browser_html) = fetch_html(target_url, BROWSER_UA).await {
+        if let Ok(browser_html) = fetch_html(target_url, BROWSER_UA, policy).await {
             if !browser_html.is_empty() {
                 html_content = browser_html;
             }
@@ -182,11 +193,14 @@ pub async fn scrape_product_url(target_url: &str) -> Result<ScrapeResponse, Stri
     })
 }
 
-async fn fetch_html(target_url: &str, user_agent: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
+async fn fetch_html(
+    target_url: &str,
+    user_agent: &str,
+    policy: IpPolicy,
+) -> Result<String, String> {
+    let client = net_guard::guarded_client_builder(policy)
         .timeout(Duration::from_secs(12))
         .user_agent(user_agent)
-        .redirect(reqwest::redirect::Policy::limited(6))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -339,7 +353,18 @@ fn extract_from_json_ld(val: &serde_json::Value, image_url: &mut String, price: 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::scrape_product_url;
+    use super::scrape_with_policy;
+    use axum::{
+        response::{Html, Redirect},
+        routing::get,
+        Router,
+    };
+    use std::net::{IpAddr, SocketAddr};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     #[tokio::test]
     async fn test_scrape_mercadolivre() {
@@ -354,5 +379,110 @@ mod tests {
         assert!(data.image_url.starts_with("http"), "Image should be a valid URL");
         assert!(data.title.contains("Relógio Casio"), "Title should contain product name");
         assert!(data.price > 0.0, "Price should be greater than 0");
+    }
+
+    // The tests below use throwaway servers on loopback, so they run offline.
+    // This policy treats 127.0.0.1 as "public" and everything else as internal.
+    fn only_localhost_1(ip: IpAddr) -> bool {
+        ip == IpAddr::from([127, 0, 0, 1])
+    }
+
+    async fn serve(ip: [u8; 4], app: Router) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind(SocketAddr::from((ip, 0)))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        addr
+    }
+
+    fn product_page() -> Router {
+        Router::new().route(
+            "/produto",
+            get(|| async {
+                Html(
+                    r#"<html><head>
+                    <meta property="og:title" content="Relógio Casio - R$ 282">
+                    <meta property="og:image" content="/foto.jpg">
+                    <meta property="product:price:amount" content="1.299,50">
+                    </head></html>"#,
+                )
+            }),
+        )
+    }
+
+    /// Server that counts every request it receives.
+    async fn serve_counted(ip: [u8; 4]) -> (SocketAddr, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let app = Router::new().fallback(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            async { Html("<title>segredo interno</title>") }
+        });
+        (serve(ip, app).await, hits)
+    }
+
+    fn redirect_to(location: String) -> Router {
+        Router::new().route(
+            "/ir",
+            get(move || async move { Redirect::temporary(&location) }),
+        )
+    }
+
+    #[tokio::test]
+    async fn reads_product_page_through_redirect() {
+        let shop = serve([127, 0, 0, 1], product_page()).await;
+        let short = serve([127, 0, 0, 1], redirect_to(format!("http://{shop}/produto"))).await;
+
+        for url in [format!("http://{shop}/produto"), format!("http://{short}/ir")] {
+            let data = scrape_with_policy(&url, only_localhost_1).await.unwrap();
+            assert_eq!(data.title, "Relógio Casio");
+            assert_eq!(data.price, 1299.5);
+            assert!(data.image_url.ends_with("/foto.jpg"));
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_product_page_by_hostname() {
+        // Goes through the guarded resolver with an address the policy allows
+        let shop = serve([127, 0, 0, 1], product_page()).await;
+        let url = format!("http://localhost:{}/produto", shop.port());
+        let data = scrape_with_policy(&url, only_localhost_1).await.unwrap();
+        assert_eq!(data.title, "Relógio Casio");
+    }
+
+    #[tokio::test]
+    async fn refuses_internal_address_without_connecting() {
+        let (internal, hits) = serve_counted([127, 0, 0, 1]).await;
+        let url = format!("http://{internal}/");
+        assert!(scrape_product_url(&url).await.is_err());
+        // A hostname passes the up-front check; the resolver must refuse it
+        let by_name = format!("http://localhost:{}/", internal.port());
+        assert!(scrape_product_url(&by_name).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn refuses_redirect_to_internal_address() {
+        let (internal, hits) = serve_counted([127, 0, 0, 2]).await;
+        let shop = serve([127, 0, 0, 1], redirect_to(format!("http://{internal}/"))).await;
+        let result = scrape_with_policy(&format!("http://{shop}/ir"), only_localhost_1).await;
+        assert!(result.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn refuses_redirect_to_hostname_resolving_to_internal_address() {
+        // First hop is allowed as a literal; the second is a hostname whose
+        // resolved address the policy rejects
+        fn only_first_hop(ip: IpAddr) -> bool {
+            ip == IpAddr::from([127, 0, 0, 3])
+        }
+        let (internal, hits) = serve_counted([127, 0, 0, 1]).await;
+        let location = format!("http://localhost:{}/", internal.port());
+        let shop = serve([127, 0, 0, 3], redirect_to(location)).await;
+        let result = scrape_with_policy(&format!("http://{shop}/ir"), only_first_hop).await;
+        assert!(result.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
     }
 }
