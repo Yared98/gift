@@ -21,6 +21,8 @@ Projetado especificamente para rodar com **consumo mínimo de recursos no Homela
   - Cabeçalhos HTTP e meta tags `noindex, nofollow, noarchive, nosnippet` em todas as páginas e `robots.txt` bloqueando rastreadores.
 - **✨ Link Mágico (Auto-Scraper):**
   - Cole qualquer URL de e-commerce e o backend extrai automaticamente o título, a foto e o preço via OpenGraph/metadados.
+- **🏬 Itens ou Lojas:**
+  - Cadastre um produto específico ou uma loja inteira, para quando qualquer coisa dela serve de presente.
 - **🏷️ Filtros Ricos e Intuitivos:**
   - Categorias dinâmicas, faixa de preço, nível de desejo (estrelas) e busca instantânea.
 - **🔐 Autenticação Google OAuth & Multi-Usuário:**

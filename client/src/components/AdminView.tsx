@@ -29,7 +29,8 @@ import {
   Moon,
   Smartphone
 } from 'lucide-react';
-import type { Gift, ScrapeResponse, InterestCategory, User } from '../types';
+import { GiftKindToggle } from './GiftKindToggle';
+import type { Gift, GiftKind, ScrapeResponse, InterestCategory, User } from '../types';
 import {
   THEME_PRESETS,
   applyTheme,
@@ -77,6 +78,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [isScraping, setIsScraping] = useState(false);
   const [scrapeError, setScrapeError] = useState('');
 
+  const [kind, setKind] = useState<GiftKind>('item');
+  const isStore = kind === 'store';
   const [title, setTitle] = useState('');
   const [productUrl, setProductUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -219,7 +222,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
 
       const data: ScrapeResponse = await res.json();
-      if (data.title) setTitle(data.title);
+      const scrapedTitle = isStore ? data.site_name || data.title : data.title;
+      if (scrapedTitle) setTitle(scrapedTitle);
       if (data.image_url) setImageUrl(data.image_url);
       if (data.price && data.price > 0) setPrice(data.price.toString());
       setProductUrl(urlInput.trim());
@@ -256,10 +260,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
 
     const payload = {
+      kind,
       title: title.trim(),
       url: productUrl.trim(),
       image_url: imageUrl.trim(),
-      price: parseFloat(price) || 0.0,
+      price: isStore ? 0.0 : parseFloat(price) || 0.0,
       priority,
       category: finalCategory,
       notes: notes.trim(),
@@ -292,6 +297,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleEdit = (gift: Gift) => {
     setEditingId(gift.id);
+    setKind(gift.kind);
     setTitle(gift.title);
     setProductUrl(gift.url);
     setImageUrl(gift.image_url);
@@ -329,6 +335,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const resetForm = () => {
     setEditingId(null);
+    setKind('item');
     setUrlInput('');
     setTitle('');
     setProductUrl('');
@@ -634,6 +641,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               )}
             </div>
 
+            <div className="space-y-2">
+              <GiftKindToggle value={kind} onChange={setKind} />
+              {isStore && (
+                <p className="text-xs text-on-surface-variant">
+                  Para quando qualquer coisa da loja serve. Use as observações para dar pistas, como tamanho ou estilo.
+                </p>
+              )}
+            </div>
+
             {/* Magic Scraper Bar */}
             <div className="p-4 rounded-xl bg-surface-low border border-border space-y-2">
               <label className="block text-xs font-semibold text-primary uppercase tracking-wide flex items-center gap-1.5">
@@ -645,7 +661,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="url"
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
-                  placeholder="Cole o link do produto (Amazon, Mercado Livre, Zara, etc.)..."
+                  placeholder={isStore ? 'Cole o link da loja...' : 'Cole o link do produto (Amazon, Mercado Livre, Zara, etc.)...'}
                   className="flex-1 h-11 px-4 bg-surface border border-border rounded-xl text-sm text-on-surface focus:outline-none focus:border-primary"
                 />
                 <button
@@ -680,7 +696,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 {/* Image Preview / Input */}
                 <div className="space-y-2">
                   <label className="block text-xs font-semibold text-on-surface-variant uppercase">
-                    Foto do Produto
+                    {isStore ? 'Logo ou Foto da Loja' : 'Foto do Produto'}
                   </label>
                   <div className="aspect-square rounded-xl bg-white dark:bg-zinc-900/60 border border-border p-3 overflow-hidden flex items-center justify-center relative">
                     {imageUrl ? (
@@ -707,21 +723,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div className="md:col-span-2 space-y-4">
                   <div>
                     <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
-                      Título / Nome do Presente *
+                      {isStore ? 'Nome da Loja *' : 'Título / Nome do Presente *'}
                     </label>
                     <input
                       type="text"
                       required
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Ex: Moedor de Café Manual em Inox"
+                      placeholder={isStore ? 'Ex: Livraria da Vila' : 'Ex: Moedor de Café Manual em Inox'}
                       className="w-full h-11 px-4 bg-surface-low border border-border rounded-xl text-sm font-medium text-on-surface focus:outline-none focus:border-primary"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
-                      Link de Compra
+                      {isStore ? 'Link da Loja' : 'Link de Compra'}
                     </label>
                     <input
                       type="url"
@@ -733,20 +749,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
-                        Preço Estimado (R$)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={price}
-                        onChange={(e) => setPrice(e.target.value)}
-                        placeholder="0.00"
-                        className="w-full h-10 px-3 bg-surface-low border border-border rounded-xl text-sm text-on-surface focus:outline-none focus:border-primary"
-                      />
-                    </div>
+                    {!isStore && (
+                      <div>
+                        <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
+                          Preço Estimado (R$)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={price}
+                          onChange={(e) => setPrice(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full h-10 px-3 bg-surface-low border border-border rounded-xl text-sm text-on-surface focus:outline-none focus:border-primary"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-xs font-semibold text-on-surface-variant uppercase mb-1">
@@ -917,7 +935,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant mt-1">
                           <span className="font-medium text-primary">
-                            {item.price > 0
+                            {item.kind === 'store'
+                              ? 'Loja'
+                              : item.price > 0
                               ? new Intl.NumberFormat('pt-BR', {
                                   style: 'currency',
                                   currency: 'BRL',

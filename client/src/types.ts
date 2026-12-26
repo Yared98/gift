@@ -1,6 +1,10 @@
+// item: produto específico; store: qualquer coisa de uma loja
+export type GiftKind = 'item' | 'store';
+
 export interface Gift {
   id: number;
   user_id?: number;
+  kind: GiftKind;
   title: string;
   url: string;
   image_url: string;
@@ -84,4 +88,5 @@ export interface ScrapeResponse {
   image_url: string;
   price: number;
   description: string;
+  site_name: string;
 }

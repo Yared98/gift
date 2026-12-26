@@ -97,6 +97,7 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
         CREATE TABLE IF NOT EXISTS gifts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER DEFAULT 1,
+            kind TEXT NOT NULL DEFAULT 'item',
             title TEXT NOT NULL,
             url TEXT NOT NULL DEFAULT '',
             image_url TEXT NOT NULL DEFAULT '',
@@ -129,6 +130,17 @@ pub fn init_db(db_path: &str) -> Result<DbPool> {
 
     if !user_id_exists {
         let _ = conn.execute("ALTER TABLE gifts ADD COLUMN user_id INTEGER DEFAULT 1", []);
+    }
+
+    // Migration: add kind column to gifts ("item" = specific product, "store" = anything from a store)
+    let kind_exists: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('gifts') WHERE name = 'kind'",
+        [],
+        |r| r.get(0),
+    )?;
+
+    if !kind_exists {
+        conn.execute("ALTER TABLE gifts ADD COLUMN kind TEXT NOT NULL DEFAULT 'item'", [])?;
     }
 
     // Migration: add theme column to users if table already existed without it
@@ -456,7 +468,7 @@ pub fn update_user_profile(conn: &Connection, user_id: i64, payload: &UpdateProf
 // User Gifts CRUD
 pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
     let mut stmt = conn.prepare(
-        "SELECT id, user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at 
+        "SELECT id, user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at, kind 
          FROM gifts WHERE user_id = ?1 ORDER BY priority ASC, id DESC",
     )?;
     let rows = stmt.query_map(params![user_id], |row| {
@@ -473,6 +485,7 @@ pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
             notes: row.get(9)?,
             created_at: row.get(10)?,
             updated_at: row.get(11)?,
+            kind: row.get(12)?,
         })
     })?;
 
@@ -486,6 +499,7 @@ pub fn list_user_gifts(conn: &Connection, user_id: i64) -> Result<Vec<Gift>> {
 pub fn create_user_gift(
     conn: &Connection,
     user_id: i64,
+    kind: &str,
     title: &str,
     url: &str,
     image_url: &str,
@@ -497,9 +511,9 @@ pub fn create_user_gift(
 ) -> Result<i64> {
     let now = chrono_now();
     conn.execute(
-        "INSERT INTO gifts (user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at) 
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
-        params![user_id, title, url, image_url, price, currency, priority, category, notes, now],
+        "INSERT INTO gifts (user_id, title, url, image_url, price, currency, priority, category, notes, created_at, updated_at, kind) 
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)",
+        params![user_id, title, url, image_url, price, currency, priority, category, notes, now, kind],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -508,6 +522,7 @@ pub fn update_user_gift(
     conn: &Connection,
     gift_id: i64,
     user_id: i64,
+    kind: Option<&str>,
     title: &str,
     url: &str,
     image_url: &str,
@@ -519,9 +534,9 @@ pub fn update_user_gift(
 ) -> Result<()> {
     let now = chrono_now();
     conn.execute(
-        "UPDATE gifts SET title = ?1, url = ?2, image_url = ?3, price = ?4, currency = ?5, priority = ?6, category = ?7, notes = ?8, updated_at = ?9 
+        "UPDATE gifts SET title = ?1, url = ?2, image_url = ?3, price = ?4, currency = ?5, priority = ?6, category = ?7, notes = ?8, updated_at = ?9, kind = COALESCE(?12, kind) 
          WHERE id = ?10 AND user_id = ?11",
-        params![title, url, image_url, price, currency, priority, category, notes, now, gift_id, user_id],
+        params![title, url, image_url, price, currency, priority, category, notes, now, gift_id, user_id, kind],
     )?;
     Ok(())
 }
@@ -581,4 +596,61 @@ fn chrono_now() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     format!("{}.{:03}Z", duration.as_secs(), duration.subsec_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_gifts_without_kind_as_items() {
+        let path = std::env::temp_dir().join(format!("wishlist-kind-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE gifts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER DEFAULT 1,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    image_url TEXT NOT NULL DEFAULT '',
+                    price REAL NOT NULL DEFAULT 0.0,
+                    currency TEXT NOT NULL DEFAULT 'BRL',
+                    priority INTEGER NOT NULL DEFAULT 2,
+                    category TEXT NOT NULL DEFAULT 'Geral',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO gifts (title, price, created_at, updated_at) VALUES ('Livro', 59.9, '1', '1');",
+            )
+            .unwrap();
+        }
+
+        // Runs twice: the migration must also be safe on an already migrated database
+        for _ in 0..2 {
+            let pool = init_db(path.to_str().unwrap()).unwrap();
+            let gifts = list_user_gifts(&pool.lock().unwrap(), 1).unwrap();
+            assert_eq!(gifts.len(), 1);
+            assert_eq!(gifts[0].title, "Livro");
+            assert_eq!(gifts[0].price, 59.9);
+            assert_eq!(gifts[0].kind, "item");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn update_without_kind_keeps_store() {
+        let pool = init_db(":memory:").unwrap();
+        let conn = pool.lock().unwrap();
+        let id = create_user_gift(&conn, 1, "store", "Livraria", "", "", 0.0, "BRL", 2, "Livros", "").unwrap();
+
+        update_user_gift(&conn, id, 1, None, "Livraria X", "", "", 0.0, "BRL", 2, "Livros", "").unwrap();
+        let gift = list_user_gifts(&conn, 1).unwrap().remove(0);
+        assert_eq!((gift.title.as_str(), gift.kind.as_str()), ("Livraria X", "store"));
+
+        update_user_gift(&conn, id, 1, Some("item"), "Livro", "", "", 10.0, "BRL", 2, "Livros", "").unwrap();
+        assert_eq!(list_user_gifts(&conn, 1).unwrap()[0].kind, "item");
+    }
 }
