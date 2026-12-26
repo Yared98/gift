@@ -5,9 +5,21 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+# One run at a time, so an older commit never deploys over a newer one.
+concurrency:
+  group: deploy
+
 jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
   deploy:
     name: Deploy Gift Container
+    needs: checks
     runs-on: self-hosted
 
     steps:

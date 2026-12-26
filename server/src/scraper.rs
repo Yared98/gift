@@ -340,19 +340,93 @@ fn extract_from_json_ld(val: &serde_json::Value, image_url: &mut String, price: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        http::{header, HeaderMap},
+        response::Html as HtmlResponse,
+        routing::get,
+        Router,
+    };
+
+    const CHALLENGE_PAGE: &str = "<html><body>account-verification</body></html>";
+
+    const MERCADO_LIVRE_PAGE: &str = r#"<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <title>Relógio Casio Masculino Calculadora Dbc-32-1adf Preto | Mercado Livre</title>
+  <meta property="og:title" content="Relógio Casio Masculino Calculadora Dbc-32-1adf Preto - R$ 1.282,50">
+  <meta property="og:image" content="https://http2.mlstatic.com/relogio-casio.jpg">
+  <meta property="og:description" content="Relógio com calculadora">
+</head>
+<body></body>
+</html>"#;
+
+    const JSON_LD_PAGE: &str = r#"<!DOCTYPE html>
+<html>
+<head>
+  <title>Caneca Azul | Loja Exemplo</title>
+  <script type="application/ld+json">
+    {"@graph": [{"@type": "Product", "image": ["/img/caneca.jpg"], "offers": {"price": "49,90"}}]}
+  </script>
+</head>
+<body></body>
+</html>"#;
+
+    /// Serves `app` on a random local port, so tests never reach the internet.
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{}", addr)
+    }
 
     #[tokio::test]
     async fn test_scrape_mercadolivre() {
-        let url = "https://www.mercadolivre.com.br/relogio-casio-masculino-calculadora-dbc-32-1adf-preto/p/MLB21719571";
-        let res = scrape_product_url(url).await;
-        assert!(res.is_ok(), "Scrape failed: {:?}", res.err());
-        let data = res.unwrap();
-        println!("Title: {}", data.title);
-        println!("Image: {}", data.image_url);
-        println!("Price: {}", data.price);
-        assert!(!data.image_url.is_empty(), "Image should not be empty");
-        assert!(data.image_url.starts_with("http"), "Image should be a valid URL");
-        assert!(data.title.contains("Relógio Casio"), "Title should contain product name");
-        assert!(data.price > 0.0, "Price should be greater than 0");
+        // Like Mercado Livre, only the Facebook crawler gets the product page.
+        let app = Router::new().route(
+            "/produto",
+            get(|headers: HeaderMap| async move {
+                let is_facebook = headers
+                    .get(header::USER_AGENT)
+                    .is_some_and(|ua| ua.as_bytes() == SOCIAL_UA.as_bytes());
+                HtmlResponse(if is_facebook { MERCADO_LIVRE_PAGE } else { CHALLENGE_PAGE })
+            }),
+        );
+        let base = serve(app).await;
+
+        let data = scrape_product_url(&format!("{}/produto", base)).await.unwrap();
+
+        assert_eq!(data.title, "Relógio Casio Masculino Calculadora Dbc-32-1adf Preto");
+        assert_eq!(data.image_url, "https://http2.mlstatic.com/relogio-casio.jpg");
+        assert_eq!(data.description, "Relógio com calculadora");
+        assert_eq!(data.price, 1282.5);
+    }
+
+    #[tokio::test]
+    async fn test_scrape_json_ld_with_relative_image() {
+        let app = Router::new().route("/caneca", get(|| async { HtmlResponse(JSON_LD_PAGE) }));
+        let base = serve(app).await;
+
+        let data = scrape_product_url(&format!("{}/caneca", base)).await.unwrap();
+
+        assert_eq!(data.title, "Caneca Azul");
+        assert_eq!(data.image_url, format!("{}/img/caneca.jpg", base));
+        assert_eq!(data.price, 49.9);
+    }
+
+    #[tokio::test]
+    async fn test_scrape_fails_when_page_is_unavailable() {
+        let base = serve(Router::new()).await;
+
+        assert!(scrape_product_url(&format!("{}/inexistente", base)).await.is_err());
+    }
+
+    #[test]
+    fn test_parse_price_str() {
+        assert_eq!(parse_price_str("282"), Some(282.0));
+        assert_eq!(parse_price_str("282.00"), Some(282.0));
+        assert_eq!(parse_price_str("299,90"), Some(299.9));
+        assert_eq!(parse_price_str("R$ 1.450,00"), Some(1450.0));
+        assert_eq!(parse_price_str(""), None);
+        assert_eq!(parse_price_str("indisponível"), None);
     }
 }
